@@ -43,6 +43,21 @@ html, body {
 .stat.combo { min-width: 64px; align-items: center; }
 .stat.hot { background: rgba(247, 37, 133, 0.75); }
 
+#btn-pause {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 72px);
+  right: 10px;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  background: rgba(20, 20, 40, 0.55);
+  color: #fff;
+  font-size: 16px;
+  letter-spacing: -2px;
+}
+#btn-pause.hidden { display: none; }
+
 #controls {
   position: fixed;
   left: 0;
@@ -173,6 +188,19 @@ html, body {
   background: #e76f51;
   color: #fff;
 }
+
+#restart {
+  display: block;
+  margin: 12px auto 0;
+  padding: 10px 30px;
+  font-size: 16px;
+  font-weight: 700;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+}
+#restart[hidden] { display: none; }
 
 @media (hover: hover) and (pointer: fine) {
   #controls { display: none; }

@@ -345,6 +345,24 @@ function makeRoadblock() {
   return g;
 }
 
+// Boulders can't be shot: bullets bounce off, so you have to steer around them.
+const rockMat = mat(0x8d6e63, { roughness: 1 });
+const rockDark = mat(0x6d4c41, { roughness: 1 });
+function makeBoulder() {
+  const g = new THREE.Group();
+  const big = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 0), rockMat);
+  big.position.y = 1.0;
+  big.scale.set(1, 0.8, 0.9);
+  big.rotation.set(Math.random(), Math.random(), Math.random());
+  const small = new THREE.Mesh(new THREE.DodecahedronGeometry(0.7, 0), rockDark);
+  small.position.set((Math.random() < 0.5 ? -1 : 1) * 0.9, 0.5, 0.4);
+  small.rotation.set(Math.random(), Math.random(), Math.random());
+  g.add(big, small);
+  g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  g.userData = { kind: 'rock', unbreakable: true, hp: Infinity, halfW: 1.4, halfL: 1.1, speed: 0, points: 0, flashMats: [], color: 0x8d6e63 };
+  return g;
+}
+
 const coinGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.1, 14);
 const coinMat = mat(0xffd166, { metalness: 0.6, roughness: 0.3, emissive: 0x7a5200, emissiveIntensity: 0.4 });
 function makeCoin() {
@@ -413,6 +431,18 @@ function explode(pos, color, size = 1) {
   particles.push(flash);
 }
 
+const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true });
+function sparks(pos) {
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Mesh(particleGeo, sparkMat.clone());
+    m.scale.setScalar(0.35);
+    m.position.copy(pos);
+    m.userData = { vx: (Math.random() - 0.5) * 8, vy: 2 + Math.random() * 4, vz: 4 + Math.random() * 6, life: 0.3, age: 0, spin: 12 };
+    scene.add(m);
+    particles.push(m);
+  }
+}
+
 const popLayer = document.getElementById('popups');
 const projVec = new THREE.Vector3();
 function popup(text, worldPos, cls = '') {
@@ -442,7 +472,12 @@ const keyMap = {
   ArrowDown: 'brake', KeyS: 'brake', Space: 'fire', ArrowUp: 'fire', KeyW: 'fire', KeyJ: 'fire',
 };
 window.addEventListener('keydown', (e) => {
-  if (state !== 'playing' && e.code === 'Enter') { startGame(); return; }
+  if (e.code === 'KeyP' || e.code === 'Escape') { togglePause(); return; }
+  if (e.code === 'Enter') {
+    if (state === 'paused') resume();
+    else if (state !== 'playing') startGame();
+    return;
+  }
   if (keyMap[e.code]) { input[keyMap[e.code]] = true; e.preventDefault(); }
 });
 window.addEventListener('keyup', (e) => { if (keyMap[e.code]) input[keyMap[e.code]] = false; });
@@ -475,9 +510,13 @@ const overlay = document.getElementById('overlay');
 const titleEl = document.getElementById('title');
 const messageEl = document.getElementById('message');
 const startBtn = document.getElementById('start');
-startBtn.addEventListener('click', startGame);
+const restartBtn = document.getElementById('restart');
+const pauseBtn = document.getElementById('btn-pause');
+startBtn.addEventListener('click', () => (state === 'paused' ? resume() : startGame()));
+restartBtn.addEventListener('click', startGame);
+pauseBtn.addEventListener('click', togglePause);
 
-let state = 'menu'; // menu | playing | crashed
+let state = 'menu'; // menu | playing | paused | crashed
 let speed = 0;
 let distance = 0;
 let points = 0;
@@ -496,10 +535,44 @@ let muzzleTimer = 0;
 let combo = 0;
 let comboTimer = 0;
 let shieldOn = false;
+let graceTimer = 0;
 let best = Number(localStorage.getItem('motorun-best') || 0);
 
 const score = () => Math.floor(distance) + points;
 const multiplier = () => Math.min(5, 1 + Math.floor(combo / 3));
+
+function releaseInput() {
+  for (const k in input) input[k] = false;
+  document.querySelectorAll('.ctrl.active').forEach((el) => el.classList.remove('active'));
+}
+
+function pause() {
+  if (state !== 'playing') return;
+  state = 'paused';
+  releaseInput();
+  titleEl.textContent = 'Paused';
+  messageEl.innerHTML = `Score: <b>${score()}</b> &middot; ${Math.floor(distance)} m`;
+  startBtn.textContent = 'Resume';
+  restartBtn.hidden = false;
+  overlay.classList.add('show');
+  pauseBtn.classList.add('hidden');
+}
+
+function resume() {
+  if (state !== 'paused') return;
+  state = 'playing';
+  overlay.classList.remove('show');
+  pauseBtn.classList.remove('hidden');
+}
+
+function togglePause() {
+  if (state === 'playing') pause();
+  else if (state === 'paused') resume();
+}
+
+// Pause automatically if the player switches apps or tabs.
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+window.addEventListener('blur', pause);
 
 function clearWorld() {
   for (const list of [enemies, coins, pickups, bullets, particles]) for (const o of list) scene.remove(o);
@@ -523,13 +596,17 @@ function startGame() {
   nextEnemyAt = 40; nextCoinAt = 20; nextPickupAt = 120;
   combo = 0; comboTimer = 0; fireCooldown = 0;
   shieldOn = false;
+  graceTimer = 0;
   bike.shield.visible = false;
   setWeapon('pistol');
   bike.root.position.set(0, 0, 0);
   bike.root.rotation.set(0, 0, 0);
   bike.lean.rotation.set(0, 0, 0);
   state = 'playing';
+  releaseInput();
   overlay.classList.remove('show');
+  restartBtn.hidden = true;
+  pauseBtn.classList.remove('hidden');
 }
 
 function crash() {
@@ -546,6 +623,8 @@ function crash() {
       `<b>${Math.floor(distance)} m</b> ridden &middot; <b>${kills}</b> blasted &middot; <b>${coinCount}</b> coins<br>` +
       `Score: <b>${final}</b>${newBest ? ' &mdash; new best!' : `<br>Best: ${best}`}`;
     startBtn.textContent = 'Ride again';
+    restartBtn.hidden = true;
+    pauseBtn.classList.add('hidden');
     overlay.classList.add('show');
   }, 1100);
 }
@@ -554,7 +633,25 @@ function laneFree(x, z, gap) {
   return !enemies.some((c) => Math.abs(c.position.x - x) < 2.6 && Math.abs(c.position.z - z) < gap);
 }
 
+const nearestLane = () => LANES.reduce((a, b) => (Math.abs(b - bikeX) < Math.abs(a - bikeX) ? b : a));
+
+function spawnRocks() {
+  // Usually drop a boulder right in your lane, so camping in one lane doesn't work.
+  const lane = Math.random() < 0.6 ? nearestLane() : LANES[Math.floor(Math.random() * LANES.length)];
+  const lanes = [lane];
+  // Further along, rocks sometimes block two lanes and leave one gap.
+  if (distance > 600 && Math.random() < 0.35) lanes.push(LANES.filter((l) => l !== lane)[Math.floor(Math.random() * 2)]);
+  for (const l of lanes) {
+    if (!laneFree(l, SPAWN_Z, 14)) continue;
+    const r = makeBoulder();
+    r.position.set(l, 0, SPAWN_Z);
+    scene.add(r);
+    enemies.push(r);
+  }
+}
+
 function spawnEnemy() {
+  if (distance > 150 && Math.random() < Math.min(0.4, 0.2 + distance / 8000)) { spawnRocks(); return; }
   const r = Math.random();
   const e = r < 0.6 ? makeCar() : r < 0.85 ? makeBarrel() : makeRoadblock();
   const lane = LANES[Math.floor(Math.random() * LANES.length)];
@@ -613,6 +710,7 @@ function fire() {
 }
 
 function damage(e, amount) {
+  if (e.userData.unbreakable) return;
   e.userData.hp -= amount;
   for (const m of e.userData.flashMats) { m.emissive.setHex(0xffffff); m.emissiveIntensity = 0.8; }
   e.userData.flashTimer = 0.08;
@@ -668,6 +766,7 @@ function update(dt, t) {
     bikeX = THREE.MathUtils.clamp(bikeX + steerVel * dt, -BIKE_LIMIT, BIKE_LIMIT);
     distance += speed * dt;
 
+    graceTimer -= dt;
     fireCooldown -= dt;
     if (input.fire && fireCooldown <= 0) { fire(); fireCooldown = WEAPONS[weapon].rate; }
 
@@ -700,7 +799,12 @@ function update(dt, t) {
     }
     if (hit) {
       if (u.splash) { explode(b.position.clone().setY(0), u.color, 0.9); shake = Math.max(shake, 0.4); splash(b.position, u.splash); }
+      else if (hit.userData.unbreakable) sparks(b.position);
       else damage(hit, u.damage);
+      if (hit.userData.unbreakable && !hit.userData.warned && hit.position.z > -70) {
+        hit.userData.warned = true;
+        popup("Can't shoot rocks!", hit.position.clone().setY(2.6), 'close');
+      }
     }
     if (hit || b.position.z < SPAWN_Z - 20) { scene.remove(b); bullets.splice(i, 1); }
   }
@@ -717,10 +821,13 @@ function update(dt, t) {
     if (state !== 'playing') continue;
     const dx = Math.abs(e.position.x - bikeX);
     if (dx < u.halfW + 0.3 && Math.abs(e.position.z) < u.halfL + 0.9) {
+      if (graceTimer > 0) continue;
       if (shieldOn) {
         shieldOn = false;
         bike.shield.visible = false;
-        destroy(e);
+        graceTimer = 1;
+        shake = Math.max(shake, 0.5);
+        if (!u.unbreakable) destroy(e);
         banner('Shield down!');
       } else crash();
     } else if (!u.nearMissed && e.position.z > u.halfL + 0.9 && dx < u.halfW + 1.3) {
@@ -842,13 +949,16 @@ resize();
 camera.position.set(0, 3.4, 7.5);
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
-  update(dt, clock.elapsedTime);
+  if (state !== 'paused') update(dt, clock.elapsedTime);
   renderer.render(scene, camera);
 });
 
 // Handy for debugging in the console.
 window.motoRun = {
   start: startGame,
+  pause,
+  resume,
+  spawnRocks,
   get state() { return state; },
   get stats() { return { score: score(), kills, coins: coinCount, weapon, ammo, shield: shieldOn }; },
   give(type) { if (type === 'shield') { shieldOn = true; bike.shield.visible = true; } else setWeapon(type); },

@@ -20,6 +20,7 @@
     <div class="stat"><span class="label">Speed</span><span id="speed">0 km/h</span></div>
   </div>
 
+  <button id="btn-pause" class="hidden" aria-label="Pause">&#10074;&#10074;</button>
   <div id="weapon"><span id="weapon-name">Blaster</span><span id="ammo">&infin;</span></div>
   <div id="popups"></div>
 
@@ -38,9 +39,10 @@
     <div class="panel">
       <h1 id="title">Moto Run</h1>
       <p id="message">Blast through traffic and roadblocks, grab coins and weapon crates, and ride as far as you can.</p>
-      <p class="hint">Crates: <b class="c-s">S</b> spread shot &middot; <b class="c-r">R</b> rapid fire &middot; <b class="c-m">M</b> rockets &middot; <b class="c-p">+</b> shield</p>
-      <p class="hint">Phone: arrows to steer, hold Fire to shoot.<br />Keyboard: &larr; &rarr; steer, Space or &uarr; fire, &darr; brake.</p>
+      <p class="hint">Crates: <b class="c-s">S</b> spread shot &middot; <b class="c-r">R</b> rapid fire &middot; <b class="c-m">M</b> rockets &middot; <b class="c-p">+</b> shield<br />Boulders can't be shot, so steer around them!</p>
+      <p class="hint">Phone: arrows to steer, hold Fire to shoot.<br />Keyboard: &larr; &rarr; steer, Space or &uarr; fire, &darr; brake, P pause.</p>
       <button id="start">Ride</button>
+      <button id="restart" hidden>Restart</button>
     </div>
   </div>
 

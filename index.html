@@ -15,22 +15,31 @@
   <canvas id="game"></canvas>
 
   <div id="hud">
-    <div class="stat"><span class="label">Distance</span><span id="distance">0 m</span></div>
-    <div class="stat"><span class="label">Coins</span><span id="coins">0</span></div>
+    <div class="stat"><span class="label">Score</span><span id="score">0</span></div>
+    <div class="stat combo"><span class="label">Combo</span><span id="combo">x1</span></div>
     <div class="stat"><span class="label">Speed</span><span id="speed">0 km/h</span></div>
   </div>
 
+  <div id="weapon"><span id="weapon-name">Blaster</span><span id="ammo">&infin;</span></div>
+  <div id="popups"></div>
+
   <div id="controls">
-    <button id="btn-left" class="ctrl" aria-label="Steer left">&#9664;</button>
-    <button id="btn-brake" class="ctrl small" aria-label="Brake">Brake</button>
-    <button id="btn-right" class="ctrl" aria-label="Steer right">&#9654;</button>
+    <div class="pad">
+      <button id="btn-left" class="ctrl" aria-label="Steer left">&#9664;</button>
+      <button id="btn-right" class="ctrl" aria-label="Steer right">&#9654;</button>
+    </div>
+    <div class="pad right">
+      <button id="btn-brake" class="ctrl small" aria-label="Brake">Brake</button>
+      <button id="btn-fire" class="ctrl fire" aria-label="Fire">Fire</button>
+    </div>
   </div>
 
   <div id="overlay" class="show">
     <div class="panel">
       <h1 id="title">Moto Run</h1>
-      <p id="message">Weave through traffic, grab coins and go as far as you can.</p>
-      <p class="hint">Phone: hold the arrow buttons to steer.<br />Keyboard: &larr; &rarr; or A / D to steer, &darr; or S to brake.</p>
+      <p id="message">Blast through traffic and roadblocks, grab coins and weapon crates, and ride as far as you can.</p>
+      <p class="hint">Crates: <b class="c-s">S</b> spread shot &middot; <b class="c-r">R</b> rapid fire &middot; <b class="c-m">M</b> rockets &middot; <b class="c-p">+</b> shield</p>
+      <p class="hint">Phone: arrows to steer, hold Fire to shoot.<br />Keyboard: &larr; &rarr; steer, Space or &uarr; fire, &darr; brake.</p>
       <button id="start">Ride</button>
     </div>
   </div>

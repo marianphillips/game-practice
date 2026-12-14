@@ -209,15 +209,38 @@ function makeBikeAndRider() {
     const foot = v(s * 0.2, 0.55, 0.1);
     rider.add(limb(h, knee, 0.08, jeans), limb(knee, foot, 0.07, jeans));
     rider.add(box(0.12, 0.12, 0.26, boots, foot.x, foot.y, foot.z - 0.05));
-    // Arms: shoulder -> elbow -> handlebar grip
+    // Arms: left hand on the grip, right arm stretched forward holding the blaster.
     const sh = v(s * 0.2, 1.7, -0.03);
-    const elbow = v(s * 0.32, 1.45, -0.32);
-    const hand = v(s * 0.33, 1.34, -0.6);
+    const elbow = s < 0 ? v(-0.32, 1.45, -0.32) : v(0.32, 1.6, -0.35);
+    const hand = s < 0 ? v(-0.33, 1.34, -0.6) : v(0.3, 1.62, -0.72);
     rider.add(limb(sh, elbow, 0.06, jacket), limb(elbow, hand, 0.055, jacket));
     const glove = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), black);
     glove.position.copy(hand);
     rider.add(glove);
   }
+
+  // Blaster in her right hand. Its glow colour shows the current weapon.
+  const gun = new THREE.Group();
+  gun.position.set(0.3, 1.66, -0.75);
+  const gunGlow = mat(0x7ae582, { emissive: 0x7ae582, emissiveIntensity: 0.9 });
+  gun.add(box(0.1, 0.12, 0.34, black, 0, 0, -0.05));
+  gun.add(box(0.07, 0.07, 0.2, gunGlow, 0, 0.02, -0.3));
+  gun.add(box(0.07, 0.16, 0.08, black, 0, -0.1, 0.06));
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff3b0 }));
+  muzzle.position.set(0, 0.02, -0.45);
+  muzzle.visible = false;
+  gun.add(muzzle);
+  rider.add(gun);
+
+  // Shield bubble, shown while the shield pickup is active.
+  const shield = new THREE.Mesh(
+    new THREE.SphereGeometry(1.6, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0x4cc9f0, transparent: true, opacity: 0.2, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  shield.position.set(0, 1.1, 0);
+  shield.scale.set(0.7, 0.85, 1.05);
+  shield.visible = false;
+  root.add(shield);
 
   // Head and helmet
   const neck = limb(v(0, 1.75, -0.07), v(0, 1.88, -0.15), 0.06, skin);
@@ -252,14 +275,28 @@ function makeBikeAndRider() {
   }
   rider.add(ponytail);
 
-  root.traverse((m) => { if (m.isMesh) m.castShadow = true; });
-  return { root, lean, wheels, rider, tailSegs };
+  root.traverse((m) => { if (m.isMesh && m !== shield && m !== muzzle) m.castShadow = true; });
+  shield.castShadow = false;
+  muzzle.castShadow = false;
+  return { root, lean, wheels, rider, tailSegs, gunGlow, muzzle, shield };
 }
 
 const bike = makeBikeAndRider();
 scene.add(bike.root);
 
-// ---------- Traffic and coins ----------
+// ---------- Weapons ----------
+// Every weapon but the pistol runs on ammo from pickups; when it runs out you're back to the pistol.
+const WEAPONS = {
+  pistol: { name: 'Blaster', color: 0x7ae582, rate: 0.26, damage: 1, speed: 80, ammo: Infinity, spread: [0] },
+  spread: { name: 'Spread Shot', color: 0xf72585, rate: 0.34, damage: 1, speed: 75, ammo: 30, spread: [-0.12, 0, 0.12] },
+  rapid: { name: 'Rapid Fire', color: 0xffd166, rate: 0.08, damage: 1, speed: 95, ammo: 120, spread: [0] },
+  rocket: { name: 'Rockets', color: 0xff6b35, rate: 0.55, damage: 6, speed: 55, ammo: 10, spread: [0], splash: 4.5 },
+};
+const PICKUP_TYPES = ['spread', 'rapid', 'rocket', 'shield'];
+const PICKUP_COLORS = { spread: 0xf72585, rapid: 0xffd166, rocket: 0xff6b35, shield: 0x4cc9f0 };
+const PICKUP_LABELS = { spread: 'S', rapid: 'R', rocket: 'M', shield: '+' };
+
+// ---------- Traffic, obstacles and coins ----------
 const CAR_COLORS = [0x457b9d, 0xf1faee, 0x8ecae6, 0xffb703, 0x6a4c93, 0x90be6d];
 function makeCar() {
   const g = new THREE.Group();
@@ -278,7 +315,33 @@ function makeCar() {
   }
   for (const x of [-0.7, 0.7]) g.add(box(0.35, 0.15, 0.05, mat(0xff3b3b, { emissive: 0xff0000, emissiveIntensity: 0.5 }), x, 0.8, 2.01));
   g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
-  g.userData = { halfW: 1.0, halfL: 2.0, speed: 0 };
+  g.userData = { kind: 'car', hp: 3, halfW: 1.0, halfL: 2.0, speed: 8 + Math.random() * 8, points: 100, flashMats: [body], color };
+  return g;
+}
+
+function makeBarrel() {
+  const g = new THREE.Group();
+  const red = mat(0xd62828, { roughness: 0.6 });
+  const band = mat(0xfefae0);
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.3, 10), red);
+  b.position.y = 0.65;
+  const r1 = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.57, 0.12, 10), band);
+  r1.position.y = 0.9;
+  g.add(b, r1);
+  g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  g.userData = { kind: 'barrel', hp: 1, halfW: 0.6, halfL: 0.6, speed: 0, points: 50, flashMats: [red], color: 0xff6b35, explosive: true };
+  return g;
+}
+
+function makeRoadblock() {
+  const g = new THREE.Group();
+  const white = mat(0xfefae0);
+  const orange = mat(0xf77f00);
+  g.add(box(3.4, 0.5, 0.3, white, 0, 0.9, 0));
+  for (let i = -1; i <= 1; i++) g.add(box(0.45, 0.52, 0.32, orange, i * 1.1, 0.9, 0));
+  for (const x of [-1.4, 1.4]) g.add(box(0.15, 1.0, 0.15, white, x, 0.5, 0));
+  g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  g.userData = { kind: 'roadblock', hp: 2, halfW: 1.7, halfL: 0.4, speed: 0, points: 75, flashMats: [white, orange], color: 0xf77f00 };
   return g;
 }
 
@@ -291,15 +354,96 @@ function makeCoin() {
   return c;
 }
 
-let cars = [];
+// A glowing crate with a letter on each side.
+const labelTextures = {};
+function labelTexture(type) {
+  if (labelTextures[type]) return labelTextures[type];
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#' + PICKUP_COLORS[type].toString(16).padStart(6, '0');
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, 58, 58);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 44px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(PICKUP_LABELS[type], 32, 35);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return (labelTextures[type] = tex);
+}
+function makePickup(type) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ map: labelTexture(type), emissive: PICKUP_COLORS[type], emissiveIntensity: 0.35 }),
+  );
+  m.castShadow = true;
+  m.userData = { type };
+  return m;
+}
+
+let enemies = [];
 let coins = [];
+let pickups = [];
+let bullets = [];
+let particles = [];
+
+// ---------- Effects ----------
+const particleGeo = new THREE.BoxGeometry(0.35, 0.35, 0.35);
+function explode(pos, color, size = 1) {
+  const count = Math.round(14 * size);
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: i % 3 === 0 ? 0x444444 : i % 3 === 1 ? 0xffd166 : color, transparent: true }));
+    m.position.copy(pos);
+    m.position.y += 0.8;
+    const a = Math.random() * Math.PI * 2;
+    const s = (4 + Math.random() * 8) * size;
+    m.userData = { vx: Math.cos(a) * s, vy: 4 + Math.random() * 8 * size, vz: Math.sin(a) * s, life: 0.7 + Math.random() * 0.4, age: 0, spin: Math.random() * 10 };
+    scene.add(m);
+    particles.push(m);
+  }
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff3b0, transparent: true, opacity: 0.9 }));
+  flash.position.copy(pos);
+  flash.position.y += 1;
+  flash.userData = { flash: true, life: 0.3, age: 0, size: 2.5 * size };
+  scene.add(flash);
+  particles.push(flash);
+}
+
+const popLayer = document.getElementById('popups');
+const projVec = new THREE.Vector3();
+function popup(text, worldPos, cls = '') {
+  projVec.copy(worldPos).project(camera);
+  const el = document.createElement('div');
+  el.className = 'pop ' + cls;
+  el.textContent = text;
+  el.style.left = `${(projVec.x * 0.5 + 0.5) * window.innerWidth}px`;
+  el.style.top = `${(-projVec.y * 0.5 + 0.5) * window.innerHeight}px`;
+  popLayer.appendChild(el);
+  setTimeout(() => el.remove(), 1000);
+}
+function banner(text, cls = '') {
+  const el = document.createElement('div');
+  el.className = 'banner ' + cls;
+  el.textContent = text;
+  popLayer.appendChild(el);
+  setTimeout(() => el.remove(), 1400);
+}
+
+let shake = 0;
 
 // ---------- Input ----------
-const input = { left: false, right: false, brake: false };
-const keyMap = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowDown: 'brake', KeyS: 'brake', Space: 'brake' };
+const input = { left: false, right: false, brake: false, fire: false };
+const keyMap = {
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  ArrowDown: 'brake', KeyS: 'brake', Space: 'fire', ArrowUp: 'fire', KeyW: 'fire', KeyJ: 'fire',
+};
 window.addEventListener('keydown', (e) => {
+  if (state !== 'playing' && e.code === 'Enter') { startGame(); return; }
   if (keyMap[e.code]) { input[keyMap[e.code]] = true; e.preventDefault(); }
-  if ((e.code === 'Enter' || e.code === 'Space') && state !== 'playing') startGame();
 });
 window.addEventListener('keyup', (e) => { if (keyMap[e.code]) input[keyMap[e.code]] = false; });
 
@@ -316,12 +460,16 @@ function bindHold(id, key) {
 bindHold('btn-left', 'left');
 bindHold('btn-right', 'right');
 bindHold('btn-brake', 'brake');
+bindHold('btn-fire', 'fire');
 
 // ---------- Game state ----------
 const hud = {
-  distance: document.getElementById('distance'),
-  coins: document.getElementById('coins'),
+  score: document.getElementById('score'),
+  combo: document.getElementById('combo'),
   speed: document.getElementById('speed'),
+  weapon: document.getElementById('weapon'),
+  weaponName: document.getElementById('weapon-name'),
+  ammo: document.getElementById('ammo'),
 };
 const overlay = document.getElementById('overlay');
 const titleEl = document.getElementById('title');
@@ -332,30 +480,51 @@ startBtn.addEventListener('click', startGame);
 let state = 'menu'; // menu | playing | crashed
 let speed = 0;
 let distance = 0;
+let points = 0;
 let coinCount = 0;
+let kills = 0;
 let bikeX = 0;
 let steerVel = 0;
-let nextCarAt = 0;
+let nextEnemyAt = 0;
 let nextCoinAt = 0;
+let nextPickupAt = 0;
 let crashTimer = 0;
+let weapon = 'pistol';
+let ammo = Infinity;
+let fireCooldown = 0;
+let muzzleTimer = 0;
+let combo = 0;
+let comboTimer = 0;
+let shieldOn = false;
 let best = Number(localStorage.getItem('motorun-best') || 0);
 
+const score = () => Math.floor(distance) + points;
+const multiplier = () => Math.min(5, 1 + Math.floor(combo / 3));
+
 function clearWorld() {
-  for (const c of cars) scene.remove(c);
-  for (const c of coins) scene.remove(c);
-  cars = [];
-  coins = [];
+  for (const list of [enemies, coins, pickups, bullets, particles]) for (const o of list) scene.remove(o);
+  enemies = []; coins = []; pickups = []; bullets = []; particles = [];
+  popLayer.innerHTML = '';
+}
+
+function setWeapon(name) {
+  weapon = name;
+  ammo = WEAPONS[name].ammo;
+  bike.gunGlow.color.setHex(WEAPONS[name].color);
+  bike.gunGlow.emissive.setHex(WEAPONS[name].color);
+  hud.weapon.style.borderColor = '#' + WEAPONS[name].color.toString(16).padStart(6, '0');
 }
 
 function startGame() {
   clearWorld();
   speed = START_SPEED;
-  distance = 0;
-  coinCount = 0;
-  bikeX = 0;
-  steerVel = 0;
-  nextCarAt = 40;
-  nextCoinAt = 20;
+  distance = 0; points = 0; coinCount = 0; kills = 0;
+  bikeX = 0; steerVel = 0;
+  nextEnemyAt = 40; nextCoinAt = 20; nextPickupAt = 120;
+  combo = 0; comboTimer = 0; fireCooldown = 0;
+  shieldOn = false;
+  bike.shield.visible = false;
+  setWeapon('pistol');
   bike.root.position.set(0, 0, 0);
   bike.root.rotation.set(0, 0, 0);
   bike.lean.rotation.set(0, 0, 0);
@@ -366,27 +535,41 @@ function startGame() {
 function crash() {
   state = 'crashed';
   crashTimer = 0;
-  const metres = Math.floor(distance);
-  const score = metres + coinCount * 25;
-  const newBest = score > best;
-  if (newBest) { best = score; localStorage.setItem('motorun-best', String(best)); }
+  shake = 1;
+  explode(new THREE.Vector3(bikeX, 0, 0), 0xe63946, 0.8);
+  const final = score();
+  const newBest = final > best;
+  if (newBest) { best = final; localStorage.setItem('motorun-best', String(best)); }
   setTimeout(() => {
-    titleEl.textContent = 'Crashed!';
-    messageEl.innerHTML = `You rode <b>${metres} m</b> and grabbed <b>${coinCount}</b> coins.<br>Score: <b>${score}</b>${newBest ? ' &mdash; new best!' : `<br>Best: ${best}`}`;
+    titleEl.textContent = 'Wiped out!';
+    messageEl.innerHTML =
+      `<b>${Math.floor(distance)} m</b> ridden &middot; <b>${kills}</b> blasted &middot; <b>${coinCount}</b> coins<br>` +
+      `Score: <b>${final}</b>${newBest ? ' &mdash; new best!' : `<br>Best: ${best}`}`;
     startBtn.textContent = 'Ride again';
     overlay.classList.add('show');
-  }, 900);
+  }, 1100);
 }
 
-function spawnCar() {
-  const car = makeCar();
+function laneFree(x, z, gap) {
+  return !enemies.some((c) => Math.abs(c.position.x - x) < 2.6 && Math.abs(c.position.z - z) < gap);
+}
+
+function spawnEnemy() {
+  const r = Math.random();
+  const e = r < 0.6 ? makeCar() : r < 0.85 ? makeBarrel() : makeRoadblock();
   const lane = LANES[Math.floor(Math.random() * LANES.length)];
-  car.position.set(lane + (Math.random() - 0.5) * 0.6, 0, SPAWN_Z);
-  car.userData.speed = 8 + Math.random() * 8; // cars drive the same way, slower than you
-  // Avoid stacking cars on top of each other.
-  if (cars.some((c) => Math.abs(c.position.x - car.position.x) < 2.5 && Math.abs(c.position.z - SPAWN_Z) < 14)) return;
-  scene.add(car);
-  cars.push(car);
+  e.position.set(lane + (e.userData.kind === 'car' ? (Math.random() - 0.5) * 0.6 : 0), 0, SPAWN_Z);
+  if (!laneFree(e.position.x, SPAWN_Z, 14)) return;
+  // Barrels sometimes come in a pair across two lanes.
+  if (e.userData.kind === 'barrel' && Math.random() < 0.4) {
+    const other = LANES.filter((l) => l !== lane)[Math.floor(Math.random() * 2)];
+    const b2 = makeBarrel();
+    b2.position.set(other, 0, SPAWN_Z);
+    scene.add(b2);
+    enemies.push(b2);
+  }
+  scene.add(e);
+  enemies.push(e);
 }
 
 function spawnCoins() {
@@ -396,6 +579,75 @@ function spawnCoins() {
     c.position.set(lane, 0.9, SPAWN_Z - i * 3);
     scene.add(c);
     coins.push(c);
+  }
+}
+
+function spawnPickup() {
+  const type = PICKUP_TYPES[Math.floor(Math.random() * PICKUP_TYPES.length)];
+  const p = makePickup(type);
+  const lane = LANES[Math.floor(Math.random() * LANES.length)];
+  p.position.set(lane, 1.1, SPAWN_Z - 10);
+  scene.add(p);
+  pickups.push(p);
+}
+
+function fire() {
+  const w = WEAPONS[weapon];
+  for (const angle of w.spread) {
+    const b = new THREE.Mesh(
+      w.splash ? new THREE.CylinderGeometry(0.12, 0.12, 0.8, 6) : new THREE.BoxGeometry(0.12, 0.12, 0.9),
+      new THREE.MeshBasicMaterial({ color: w.color }),
+    );
+    if (w.splash) b.rotation.x = Math.PI / 2;
+    b.position.set(bikeX + 0.3, 1.25, -1.4);
+    b.rotation.y = -angle;
+    b.userData = { vx: Math.sin(angle) * w.speed, vz: -Math.cos(angle) * w.speed, damage: w.damage, splash: w.splash || 0, color: w.color };
+    scene.add(b);
+    bullets.push(b);
+  }
+  muzzleTimer = 0.05;
+  if (ammo !== Infinity) {
+    ammo -= 1;
+    if (ammo <= 0) { setWeapon('pistol'); banner('Out of ammo'); }
+  }
+}
+
+function damage(e, amount) {
+  e.userData.hp -= amount;
+  for (const m of e.userData.flashMats) { m.emissive.setHex(0xffffff); m.emissiveIntensity = 0.8; }
+  e.userData.flashTimer = 0.08;
+  if (e.userData.hp <= 0 && !e.userData.dead) destroy(e);
+}
+
+function destroy(e) {
+  e.userData.dead = true;
+  kills++;
+  combo++;
+  comboTimer = 3;
+  const gained = e.userData.points * multiplier();
+  points += gained;
+  const isBig = e.userData.kind === 'car' || e.userData.explosive;
+  explode(e.position, e.userData.color, isBig ? 1.2 : 0.7);
+  shake = Math.max(shake, isBig ? 0.5 : 0.25);
+  popup(`+${gained}`, e.position.clone().setY(2), multiplier() > 1 ? 'hot' : '');
+  if (combo > 1 && combo % 3 === 0) banner(`Combo x${multiplier()}!`, 'combo');
+  // Wrecked cars drop coins.
+  if (e.userData.kind === 'car') {
+    for (let i = 0; i < 3; i++) {
+      const c = makeCoin();
+      c.position.set(e.position.x + (i - 1) * 0.9, 0.9, e.position.z);
+      scene.add(c);
+      coins.push(c);
+    }
+  }
+  // Exploding barrels hurt anything nearby, so they can set off chain reactions.
+  if (e.userData.explosive) setTimeout(() => splash(e.position.clone(), 4), 60);
+}
+
+function splash(pos, radius) {
+  for (const o of enemies) {
+    if (o.userData.dead) continue;
+    if (Math.hypot(o.position.x - pos.x, o.position.z - pos.z) < radius + o.userData.halfW) damage(o, 6);
   }
 }
 
@@ -416,8 +668,14 @@ function update(dt, t) {
     bikeX = THREE.MathUtils.clamp(bikeX + steerVel * dt, -BIKE_LIMIT, BIKE_LIMIT);
     distance += speed * dt;
 
-    if (distance > nextCarAt) { spawnCar(); nextCarAt = distance + Math.max(10, 32 - distance / 150) + Math.random() * 12; }
+    fireCooldown -= dt;
+    if (input.fire && fireCooldown <= 0) { fire(); fireCooldown = WEAPONS[weapon].rate; }
+
+    if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 0; }
+
+    if (distance > nextEnemyAt) { spawnEnemy(); nextEnemyAt = distance + Math.max(9, 28 - distance / 150) + Math.random() * 12; }
     if (distance > nextCoinAt) { spawnCoins(); nextCoinAt = distance + 50 + Math.random() * 40; }
+    if (distance > nextPickupAt) { spawnPickup(); nextPickupAt = distance + 220 + Math.random() * 160; }
   } else if (state === 'crashed') {
     crashTimer += dt;
     speed = Math.max(0, speed - 30 * dt);
@@ -429,11 +687,48 @@ function update(dt, t) {
   for (const d of dashes) { d.position.z += move; if (d.position.z > DESPAWN_Z) d.position.z -= DESPAWN_Z - (SPAWN_Z - 20) + 4; }
   for (const s of scenery) { s.position.z += move; if (s.position.z > DESPAWN_Z) placeScenery(s, s.position.z - (DESPAWN_Z - (SPAWN_Z - 20)) - 5); }
 
-  for (let i = cars.length - 1; i >= 0; i--) {
-    const c = cars[i];
-    c.position.z += move - c.userData.speed * dt;
-    if (c.position.z > DESPAWN_Z || c.position.z < SPAWN_Z - 60) { scene.remove(c); cars.splice(i, 1); continue; }
-    if (state === 'playing' && Math.abs(c.position.x - bikeX) < c.userData.halfW + 0.3 && Math.abs(c.position.z) < c.userData.halfL + 0.9) crash();
+  // Bullets fly forward and hit the first thing in their path.
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    const u = b.userData;
+    b.position.x += u.vx * dt;
+    b.position.z += u.vz * dt;
+    let hit = null;
+    for (const e of enemies) {
+      if (e.userData.dead) continue;
+      if (Math.abs(e.position.x - b.position.x) < e.userData.halfW + 0.15 && Math.abs(e.position.z - b.position.z) < e.userData.halfL + 0.6) { hit = e; break; }
+    }
+    if (hit) {
+      if (u.splash) { explode(b.position.clone().setY(0), u.color, 0.9); shake = Math.max(shake, 0.4); splash(b.position, u.splash); }
+      else damage(hit, u.damage);
+    }
+    if (hit || b.position.z < SPAWN_Z - 20) { scene.remove(b); bullets.splice(i, 1); }
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    const u = e.userData;
+    e.position.z += move - u.speed * dt;
+    if (u.flashTimer > 0) {
+      u.flashTimer -= dt;
+      if (u.flashTimer <= 0) for (const m of u.flashMats) { m.emissive.setHex(0x000000); m.emissiveIntensity = 1; }
+    }
+    if (u.dead || e.position.z > DESPAWN_Z || e.position.z < SPAWN_Z - 60) { scene.remove(e); enemies.splice(i, 1); continue; }
+    if (state !== 'playing') continue;
+    const dx = Math.abs(e.position.x - bikeX);
+    if (dx < u.halfW + 0.3 && Math.abs(e.position.z) < u.halfL + 0.9) {
+      if (shieldOn) {
+        shieldOn = false;
+        bike.shield.visible = false;
+        destroy(e);
+        banner('Shield down!');
+      } else crash();
+    } else if (!u.nearMissed && e.position.z > u.halfL + 0.9 && dx < u.halfW + 1.3) {
+      // Close call bonus for slipping past something.
+      u.nearMissed = true;
+      points += 25;
+      popup('Close call +25', new THREE.Vector3(bikeX, 2.4, 0), 'close');
+    }
   }
 
   for (let i = coins.length - 1; i >= 0; i--) {
@@ -443,9 +738,47 @@ function update(dt, t) {
     if (c.position.z > DESPAWN_Z) { scene.remove(c); coins.splice(i, 1); continue; }
     if (state === 'playing' && Math.abs(c.position.x - bikeX) < 0.9 && Math.abs(c.position.z) < 1.0) {
       coinCount++;
+      points += 25;
       scene.remove(c);
       coins.splice(i, 1);
     }
+  }
+
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const p = pickups[i];
+    p.position.z += move;
+    p.position.y = 1.1 + Math.sin(t * 4) * 0.2;
+    p.rotation.y = t * 2;
+    p.rotation.x = 0.3;
+    if (p.position.z > DESPAWN_Z) { scene.remove(p); pickups.splice(i, 1); continue; }
+    if (state === 'playing' && Math.abs(p.position.x - bikeX) < 1.1 && Math.abs(p.position.z) < 1.1) {
+      const type = p.userData.type;
+      if (type === 'shield') { shieldOn = true; bike.shield.visible = true; banner('Shield!', 'shield'); }
+      else { setWeapon(type); banner(WEAPONS[type].name + '!', 'weapon'); }
+      scene.remove(p);
+      pickups.splice(i, 1);
+    }
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    const u = p.userData;
+    u.age += dt;
+    const k = u.age / u.life;
+    if (u.flash) {
+      p.scale.setScalar(0.5 + k * u.size);
+      p.material.opacity = 0.9 * (1 - k);
+      p.position.z += move;
+    } else {
+      u.vy -= 25 * dt;
+      p.position.x += u.vx * dt;
+      p.position.y = Math.max(0.15, p.position.y + u.vy * dt);
+      p.position.z += u.vz * dt + move;
+      p.rotation.x += u.spin * dt;
+      p.rotation.y += u.spin * dt;
+      p.material.opacity = 1 - k;
+    }
+    if (k >= 1) { scene.remove(p); p.material.dispose(); particles.splice(i, 1); }
   }
 
   // Bike pose
@@ -464,24 +797,34 @@ function update(dt, t) {
     seg.rotation.y = Math.sin(t * 9 - i * 0.8) * 0.25 * (speed / 30) + steerVel * 0.03;
     seg.rotation.x = 0.15 + Math.sin(t * 7 - i) * 0.08;
   });
+  muzzleTimer -= dt;
+  bike.muzzle.visible = muzzleTimer > 0;
+  if (bike.shield.visible) bike.shield.material.opacity = 0.16 + Math.sin(t * 6) * 0.06;
 
-  // Camera follows from behind.
+  // Camera follows from behind, with a little shake on explosions.
   if (!debugCam) {
-  camera.position.x += (bikeX * 0.6 - camera.position.x) * Math.min(1, dt * 4);
-  camera.position.y = 3.4;
-  camera.position.z = 7.5;
-  camTarget.set(bikeX * 0.8, 1.2, -8);
-  camera.lookAt(camTarget);
-  camera.fov = 60 + (speed - START_SPEED) * 0.3;
-  camera.updateProjectionMatrix();
+    shake = Math.max(0, shake - dt * 2);
+    const sx = (Math.random() - 0.5) * shake * 0.6;
+    const sy = (Math.random() - 0.5) * shake * 0.6;
+    camera.position.x += (bikeX * 0.6 - camera.position.x) * Math.min(1, dt * 4);
+    camera.position.x += sx;
+    camera.position.y = 3.4 + sy;
+    camera.position.z = 7.5;
+    camTarget.set(bikeX * 0.8, 1.2, -8);
+    camera.lookAt(camTarget);
+    camera.fov = 60 + (speed - START_SPEED) * 0.3;
+    camera.updateProjectionMatrix();
   }
 
   sun.position.set(bikeX - 8, 20, 6);
   sun.target.position.set(bikeX, 0, 0);
 
-  hud.distance.textContent = `${Math.floor(distance)} m`;
-  hud.coins.textContent = String(coinCount);
+  hud.score.textContent = String(score());
+  hud.combo.textContent = `x${multiplier()}`;
+  hud.combo.parentElement.classList.toggle('hot', multiplier() > 1);
   hud.speed.textContent = `${Math.round(speed * 3.6)} km/h`;
+  hud.weaponName.textContent = WEAPONS[weapon].name;
+  hud.ammo.textContent = ammo === Infinity ? '∞' : String(ammo);
 }
 
 function resize() {
@@ -507,6 +850,8 @@ renderer.setAnimationLoop(() => {
 window.motoRun = {
   start: startGame,
   get state() { return state; },
+  get stats() { return { score: score(), kills, coins: coinCount, weapon, ammo, shield: shieldOn }; },
+  give(type) { if (type === 'shield') { shieldOn = true; bike.shield.visible = true; } else setWeapon(type); },
   // Look at the bike from any angle: motoRun.lookFrom(3, 1.6, -2)
   lookFrom(x, y, z) { debugCam = true; camera.position.set(bikeX + x, y, z); camera.lookAt(bikeX, 1.2, 0); },
   followCam() { debugCam = false; },
